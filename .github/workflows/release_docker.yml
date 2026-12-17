@@ -218,7 +218,7 @@ jobs:
         run: |
           target="docker://docker.io/algolia/renderscript"
           skopeo copy --all --preserve-digests --src-tls-verify=false "docker://${LOCAL_IMAGE}" "${target}:${VERSION}"
-          skopeo copy --all --preserve-digests "${target}:${VERSION}" "${target}:latest"
+          skopeo copy --all --preserve-digests --src-tls-verify=false "docker://${LOCAL_IMAGE}" "${target}:latest"
 
           local_digest="$(skopeo inspect --tls-verify=false --raw "docker://${LOCAL_IMAGE}" | sha256sum | cut -d' ' -f1)"
           for tag in "${VERSION}" latest; do
