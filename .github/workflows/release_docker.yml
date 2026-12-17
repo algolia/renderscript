@@ -106,6 +106,27 @@ jobs:
       - name: Test Image
         run: ./scripts/test_image.sh ${{ env.COMMIT_SHA }}
 
+      - name: Scan Image (amd64) - Report
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: algolia/renderscript:${{ env.COMMIT_SHA }}
+          scanners: vuln,secret
+          format: json
+          output: ${{ runner.temp }}/scan-reports/trivy-report-amd64.json
+          exit-code: '0'
+
+      - name: Scan Image (amd64) - Enforce CVE policy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: algolia/renderscript:${{ env.COMMIT_SHA }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
       - name: Build Image (arm64)
         uses: docker/build-push-action@v6
         with:
@@ -118,6 +139,52 @@ jobs:
           cache-to: type=gha,mode=max,scope=arm64
           build-args: |
             VERSION=${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
+
+      - name: Scan Image (arm64) - Report
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/renderscript-arm64.tar
+          scanners: vuln,secret
+          format: json
+          output: ${{ runner.temp }}/scan-reports/trivy-report-arm64.json
+          exit-code: '0'
+
+      - name: Scan Image (arm64) - Enforce CVE policy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/renderscript-arm64.tar
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+      - name: Enforce image secret scan policy
+        run: |
+          node -e '
+            const fs = require("fs");
+            const files = [
+              process.env.RUNNER_TEMP + "/scan-reports/trivy-report-amd64.json",
+              process.env.RUNNER_TEMP + "/scan-reports/trivy-report-arm64.json",
+            ];
+            let found = 0;
+            for (const file of files) {
+              const report = JSON.parse(fs.readFileSync(file, "utf8"));
+              for (const result of report.Results || []) {
+                for (const secret of result.Secrets || []) {
+                  found++;
+                  console.error(`Secret detected in ${file} (${result.Target}): [${secret.Severity}] ${secret.RuleID} - ${secret.Title}`);
+                }
+              }
+            }
+            if (found > 0) {
+              console.error(`Failing release: ${found} secret(s) detected in Docker images.`);
+              process.exit(1);
+            }
+            console.log("No secrets detected in amd64 or arm64 images.");
+          '
 
       # Cache should be reused from prev execution
       - name: Push
