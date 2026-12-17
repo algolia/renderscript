@@ -27,8 +27,35 @@ jobs:
     name: Build Dockers
     timeout-minutes: 90
 
+    services:
+      registry:
+        image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports:
+          - 5000:5000
+
+    env:
+      LOCAL_IMAGE: localhost:5000/renderscript:${{ github.sha }}
+
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+
+      - name: Scan repository for secrets (gitleaks)
+        run: |
+          mkdir -p "${{ runner.temp }}/scan-reports"
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo:ro" \
+            -v "${{ runner.temp }}/scan-reports:/reports" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir /repo \
+            --report-format json \
+            --report-path /reports/gitleaks-report.json \
+            --redact \
+            --exit-code 1
 
       - name: Install Node
         uses: actions/setup-node@v4
@@ -39,7 +66,7 @@ jobs:
         id: env_var
         shell: bash
         run: |
-          echo "RENDERSCRIPT_VERSION=$(node -e 'console.log(require("./package.json").version)')" >> $GITHUB_OUTPUT
+          echo "RENDERSCRIPT_VERSION=$(node -e 'console.log(require("./package.json").version)')" >> "$GITHUB_OUTPUT"
           {
             echo '## Docker release diagnostics'
             echo "- event: ${GITHUB_EVENT_NAME}"
@@ -49,56 +76,167 @@ jobs:
             echo "- dry_run: ${{ github.event.inputs.dry_run || 'false' }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        if: (github.event_name == 'release') || (github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run != 'true')
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: Set up Docker QEMU for arm64 docker builds
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
         with:
           platforms: arm64
 
-      - name: Build Image
-        uses: docker/build-push-action@v6
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
-          file: Dockerfile
-          context: .
-          platforms: linux/amd64 # buildx does not support multi-arch load
-          push: false
-          load: true
-          tags: |
-            algolia/renderscript:latest
-            algolia/renderscript:${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
-            algolia/renderscript:${{ env.COMMIT_SHA }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-args: |
-            VERSION=${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
+          driver-opts: network=host
 
-      - name: Test Image
-        run: ./scripts/test_image.sh ${{ env.COMMIT_SHA }}
-
-      # Cache should be reused from prev execution
-      - name: Push
-        if: (github.event_name == 'release') || (github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run != 'true')
-        uses: docker/build-push-action@v6
+      # Built once; every check below and the final push use this exact image.
+      - name: Build Image (amd64 + arm64)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           file: Dockerfile
           context: .
           platforms: linux/amd64,linux/arm64/v8
           push: true
-          tags: |
-            algolia/renderscript:latest
-            algolia/renderscript:${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
+          tags: ${{ env.LOCAL_IMAGE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
             VERSION=${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
+
+      - name: Verify non-root user (amd64 + arm64)
+        run: |
+          for arch in amd64 arm64; do
+            user="$(skopeo inspect --tls-verify=false --override-os linux --override-arch "${arch}" --config "docker://${LOCAL_IMAGE}" | jq -r '.config.User // ""')"
+            echo "${arch} runs as '${user}'"
+            case "${user%%:*}" in
+              "" | root | 0)
+                echo "Error: ${arch} image must not run as root"
+                exit 1
+                ;;
+            esac
+          done
+
+      - name: Test Image (amd64)
+        run: |
+          docker pull --platform linux/amd64 "${LOCAL_IMAGE}"
+          docker tag "${LOCAL_IMAGE}" "algolia/renderscript:${COMMIT_SHA}"
+          ./scripts/test_image.sh "${COMMIT_SHA}"
+
+      - name: Scan Image (amd64) - Report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+          TRIVY_IMAGE_SRC: remote
+          TRIVY_INSECURE: 'true'
+        with:
+          scan-type: image
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln,secret
+          format: json
+          output: ${{ runner.temp }}/scan-reports/trivy-report-amd64.json
+          exit-code: '0'
+
+      - name: Scan Image (amd64) - Enforce CVE policy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+          TRIVY_IMAGE_SRC: remote
+          TRIVY_INSECURE: 'true'
+        with:
+          scan-type: image
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+      - name: Scan Image (arm64) - Report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+          TRIVY_IMAGE_SRC: remote
+          TRIVY_INSECURE: 'true'
+        with:
+          scan-type: image
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln,secret
+          format: json
+          output: ${{ runner.temp }}/scan-reports/trivy-report-arm64.json
+          exit-code: '0'
+
+      - name: Scan Image (arm64) - Enforce CVE policy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+          TRIVY_IMAGE_SRC: remote
+          TRIVY_INSECURE: 'true'
+        with:
+          scan-type: image
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+      - name: Enforce scan report policy (architecture + secrets)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const expected = { amd64: "amd64", arm64: "arm64" };
+            let failed = false;
+            for (const [name, arch] of Object.entries(expected)) {
+              const file = `${process.env.RUNNER_TEMP}/scan-reports/trivy-report-${name}.json`;
+              const report = JSON.parse(fs.readFileSync(file, "utf8"));
+              const scannedArch = report.Metadata?.ImageConfig?.architecture;
+              if (scannedArch !== arch) {
+                failed = true;
+                console.error(`${file}: expected architecture ${arch}, got ${scannedArch}`);
+              }
+              for (const result of report.Results || []) {
+                for (const secret of result.Secrets || []) {
+                  failed = true;
+                  console.error(`Secret detected in ${file} (${result.Target}): [${secret.Severity}] ${secret.RuleID} - ${secret.Title}`);
+                }
+              }
+            }
+            if (failed) {
+              process.exit(1);
+            }
+            console.log("Scanned amd64 and arm64; no secrets detected.");
+          '
+
+      - name: Log in to Docker Hub
+        if: (github.event_name == 'release') || (github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run != 'true')
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push
+        if: (github.event_name == 'release') || (github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run != 'true')
+        env:
+          VERSION: ${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
+        run: |
+          target="docker://docker.io/algolia/renderscript"
+          skopeo copy --all --preserve-digests --src-tls-verify=false "docker://${LOCAL_IMAGE}" "${target}:${VERSION}"
+          skopeo copy --all --preserve-digests --src-tls-verify=false "docker://${LOCAL_IMAGE}" "${target}:latest"
+
+          local_digest="$(skopeo inspect --tls-verify=false --raw "docker://${LOCAL_IMAGE}" | sha256sum | cut -d' ' -f1)"
+          for tag in "${VERSION}" latest; do
+            pushed_digest="$(skopeo inspect --raw "${target}:${tag}" | sha256sum | cut -d' ' -f1)"
+            echo "${tag}: sha256:${pushed_digest} (scanned: sha256:${local_digest})"
+            if [[ "${pushed_digest}" != "${local_digest}" ]]; then
+              echo "Error: pushed ${tag} does not match the scanned image"
+              exit 1
+            fi
+          done
+
+      - name: Upload security scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-scan-reports-${{ github.run_id }}
+          path: ${{ runner.temp }}/scan-reports/
+          if-no-files-found: ignore
 
       - name: Upload docker test logs
         if: always()

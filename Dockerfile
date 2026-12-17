@@ -1,7 +1,7 @@
 # ------------------
 # Stage 1: Build
 # ------------------
-FROM node:22.23.4-bookworm-slim AS builder
+FROM node:22.24.0-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -25,7 +25,7 @@ RUN yarn build \
 # ------------------
 # Stage 2: Production
 # ------------------
-FROM node:22.23.4-bookworm-slim
+FROM node:22.24.0-bookworm-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TZ=America/Los_Angeles
@@ -47,11 +47,14 @@ COPY --from=builder --chown=node:node /app/package.json ./
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 
 RUN apt-get update \
+  && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends tzdata \
   && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
   && echo $TZ > /etc/timezone \
-  && npx playwright install --with-deps chromium firefox \
+  && ./node_modules/.bin/playwright install --with-deps chromium firefox \
   && chown -R node:node /ms-playwright \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
   && rm -rf /var/lib/apt/lists/*
 
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1

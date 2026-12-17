@@ -35,7 +35,7 @@
     "url": "https://github.com/algolia/renderscript/issues"
   },
   "engines": {
-    "node": "22.23.4"
+    "node": "22.24.0"
   },
   "homepage": "https://github.com/algolia/renderscript#readme",
   "devDependencies": {
@@ -78,10 +78,10 @@
     "@algolia/dns-filter": "1.1.25",
     "@sentry/node": "7.80.1",
     "altheia-async-data-validator": "5.0.15",
-    "body-parser": "1.20.2",
+    "body-parser": "1.20.9",
     "cookie-parser": "1.4.6",
     "csurf": "1.11.0",
-    "express": "4.19.2",
+    "express": "4.22.3",
     "hot-shots": "14.2.0",
     "pino": "8.16.2",
     "playwright": "1.58.2",
@@ -89,7 +89,8 @@
   },
   "resolutions": {
     "chalk": "4.1.2",
-    "@semantic-release/npm": "10.0.6"
+    "@semantic-release/npm": "10.0.6",
+    "tar": "8.1.9"
   },
   "packageManager": "yarn@4.0.2"
 }
