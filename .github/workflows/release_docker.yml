@@ -76,7 +76,7 @@ jobs:
         with:
           platforms: arm64
 
-      - name: Build Image
+      - name: Build Image (amd64)
         uses: docker/build-push-action@v6
         with:
           file: Dockerfile
@@ -88,13 +88,36 @@ jobs:
             algolia/renderscript:latest
             algolia/renderscript:${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
             algolia/renderscript:${{ env.COMMIT_SHA }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,mode=max,scope=amd64
           build-args: |
             VERSION=${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
 
+      - name: Verify non-root user
+        run: |
+          uid="$(docker run --rm --entrypoint id "algolia/renderscript:${{ env.COMMIT_SHA }}" -u)"
+          user="$(docker run --rm --entrypoint id "algolia/renderscript:${{ env.COMMIT_SHA }}" -un)"
+          echo "Container runs as ${user} (uid=${uid})"
+          if [[ "${uid}" == "0" ]]; then
+            echo "Error: container must not run as root"
+            exit 1
+          fi
+
       - name: Test Image
         run: ./scripts/test_image.sh ${{ env.COMMIT_SHA }}
+
+      - name: Build Image (arm64)
+        uses: docker/build-push-action@v6
+        with:
+          file: Dockerfile
+          context: .
+          platforms: linux/arm64/v8
+          push: false
+          outputs: type=oci,dest=${{ runner.temp }}/renderscript-arm64.tar
+          cache-from: type=gha,scope=arm64
+          cache-to: type=gha,mode=max,scope=arm64
+          build-args: |
+            VERSION=${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
 
       # Cache should be reused from prev execution
       - name: Push
@@ -108,8 +131,9 @@ jobs:
           tags: |
             algolia/renderscript:latest
             algolia/renderscript:${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=amd64
+            type=gha,scope=arm64
           build-args: |
             VERSION=${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
 
