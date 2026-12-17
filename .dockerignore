@@ -15,12 +15,26 @@
 # Dependencies
 **/node_modules
 dist/
+
+# Environment & credentials
 .env
+.env*
+**/.env*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.crt
+**/*.jks
+**/*credentials*
+**/*.secret*
+.npmrc
+**/.npmrc
 
 # Logs
 **/*.log
 
-.git/
+.git
 .github/
 .githooks/
 .circleci/
