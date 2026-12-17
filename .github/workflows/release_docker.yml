@@ -30,6 +30,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Scan repository for secrets (gitleaks)
+        run: |
+          mkdir -p "${{ runner.temp }}/scan-reports"
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo:ro" \
+            -v "${{ runner.temp }}/scan-reports:/reports" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            dir /repo \
+            --report-format json \
+            --report-path /reports/gitleaks-report.json \
+            --redact \
+            --exit-code 1
+
       - name: Install Node
         uses: actions/setup-node@v4
         with:
@@ -99,6 +112,14 @@ jobs:
           cache-to: type=gha,mode=max
           build-args: |
             VERSION=${{ steps.env_var.outputs.RENDERSCRIPT_VERSION }}
+
+      - name: Upload security scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-scan-reports-${{ github.run_id }}
+          path: ${{ runner.temp }}/scan-reports/
+          if-no-files-found: ignore
 
       - name: Upload docker test logs
         if: always()
