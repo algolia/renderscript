@@ -1,3 +1,10 @@
+## [2.3.10](https://github.com/algolia/renderscript/compare/v2.3.9...v2.3.10) (2026-12-18)
+
+
+### Bug Fixes
+
+* **docker:** patch image CVEs and scan before each push ([#904](https://github.com/algolia/renderscript/issues/904)) ([35d0417](https://github.com/algolia/renderscript/commit/35d0417be1eec708f22bfd36c657f528cc0249d9))
+
 ## [2.3.9](https://github.com/algolia/renderscript/compare/v2.3.8...v2.3.9) (2026-10-27)
 
 
